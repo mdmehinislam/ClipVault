@@ -5,13 +5,14 @@ import CoreGraphics
 @MainActor
 final class QuickPasteService {
     static let shared = QuickPasteService()
-    private weak var previousApplication: NSRunningApplication?
+    private var previousApplication: NSRunningApplication?
 
     func rememberFrontmostApplication() {
-        let current = NSWorkspace.shared.frontmostApplication
-        if current?.bundleIdentifier != Bundle.main.bundleIdentifier {
-            previousApplication = current
+        guard let current = NSWorkspace.shared.frontmostApplication,
+              current.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            return
         }
+        previousApplication = current
     }
 
     func paste(_ text: String, closePopup: @escaping () -> Void) {
@@ -24,19 +25,25 @@ final class QuickPasteService {
             return
         }
 
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        guard AXIsProcessTrusted() || AXIsProcessTrustedWithOptions(options) else {
+            NSSound.beep()
+            return
+        }
+
         target.activate(options: [.activateIgnoringOtherApps])
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             guard AXIsProcessTrusted() else {
                 NSSound.beep()
                 return
             }
             let source = CGEventSource(stateID: .hidSystemState)
-            let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true)
-            let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)
-            down?.flags = .maskCommand
-            up?.flags = .maskCommand
-            down?.post(tap: .cghidEventTap)
-            up?.post(tap: .cghidEventTap)
+            let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true)
+            let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)
+            keyDown?.flags = .maskCommand
+            keyUp?.flags = .maskCommand
+            keyDown?.post(tap: .cghidEventTap)
+            keyUp?.post(tap: .cghidEventTap)
         }
     }
 }
