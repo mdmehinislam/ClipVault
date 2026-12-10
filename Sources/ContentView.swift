@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import AppKit
 
 struct ContentView: View {
     var isPopup = false
@@ -11,12 +12,8 @@ struct ContentView: View {
     @State private var selectedID: UUID?
     @State private var showClearConfirmation = false
 
-    private var pinned: [ClipboardEntry] {
-        filtered.filter(\.isPinned)
-    }
-    private var recent: [ClipboardEntry] {
-        filtered.filter { !$0.isPinned }
-    }
+    private var pinned: [ClipboardEntry] { filtered.filter(\.isPinned) }
+    private var recent: [ClipboardEntry] { filtered.filter { !$0.isPinned } }
     private var filtered: [ClipboardEntry] {
         guard !searchText.isEmpty else { return entries }
         return entries.filter { $0.text.localizedCaseInsensitiveContains(searchText) }
@@ -123,7 +120,12 @@ struct ContentView: View {
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
-        .onTapGesture { selectedID = item.id }
+        .onTapGesture {
+            selectedID = item.id
+            if isPopup {
+                paste(item)
+            }
+        }
         .contextMenu {
             Button("Paste") { paste(item) }
             Button(item.isPinned ? "Unpin" : "Pin") {
