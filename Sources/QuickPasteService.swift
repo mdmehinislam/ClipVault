@@ -1,65 +1,127 @@
 
-        _ = target.unhide()
+import AppKit
+import ApplicationServices
+import Carbon
+import CoreGraphics
 
-        // Cooperative activation is preferred; use regular activation as a fallback.
-        let cooperativeActivation = target.activate(
-            from: NSRunningApplication.current,
-            options: activationOptions
-        )
-        let activationRequested = cooperativeActivation || target.activate(options: activationOptions)
+@MainActor
+final class QuickPasteService {
+
+    static let shared = QuickPasteService()
+
+    private var previousApplication: NSRunningApplication?
+
+    // Remember the app that was active before ClipVault opened.
+    func rememberFrontmostApplication() {
+        guard let current = NSWorkspace.shared.frontmostApplication else {
+            return
+        }
+
+        guard current.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              current.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            return
+        }
+
+        previousApplication = current
 
         NSLog(
-            "[ClipVault] Activation requested for %@: %@",
+            "[ClipVault] Remembered target app: %@",
+            current.localizedName ?? "Unknown"
+        )
+    }
+
+    // Copy the selected text and paste it into the previous app.
+    func paste(_ text: String, closePopup: @escaping () -> Void) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+
+        closePopup()
+
+        guard let target = previousApplication,
+              !target.isTerminated else {
+            NSLog("[ClipVault] No valid target application.")
+            NSSound.beep()
+            return
+        }
+
+        // Request Accessibility permission if it is not already granted.
+        let options = [
+            kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true
+        ] as CFDictionary
+
+        guard AXIsProcessTrusted() ||
+              AXIsProcessTrustedWithOptions(options) else {
+            NSLog("[ClipVault] Accessibility permission is required.")
+            NSSound.beep()
+            return
+        }
+
+        _ = target.unhide()
+
+        let activationOptions: NSApplication.ActivationOptions = [
+            .activateIgnoringOtherApps
+        ]
+
+        let activated = target.activate(options: activationOptions)
+
+        NSLog(
+            "[ClipVault] Activating %@: %@",
             target.localizedName ?? "Unknown",
-            activationRequested ? "accepted" : "not accepted"
+            activated ? "requested" : "not confirmed"
         )
 
         waitForTargetActivation(target, remainingAttempts: 30)
     }
 
+    // Wait until the previous app becomes active.
     private func waitForTargetActivation(
         _ target: NSRunningApplication,
         remainingAttempts: Int
     ) {
         guard !target.isTerminated else {
-            NSLog("[ClipVault] Paste cancelled: target app terminated.")
+            NSLog("[ClipVault] Target app terminated.")
             NSSound.beep()
             return
         }
 
         if target.isActive {
-            // Let the target app finish becoming key before injecting the shortcut.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self, weak target] in
-                guard let self, let target else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                [weak self, weak target] in
 
-                guard !target.isTerminated, target.isActive else {
-                    self.waitForTargetActivation(target, remainingAttempts: remainingAttempts - 1)
+                guard let self, let target, !target.isTerminated else {
                     return
                 }
 
                 self.postCommandV()
             }
+
             return
         }
 
         guard remainingAttempts > 0 else {
-            NSLog(
-                "[ClipVault] Timed out waiting for %@ to become frontmost.",
-                target.localizedName ?? "target app"
-            )
+            NSLog("[ClipVault] Target app activation timed out.")
             NSSound.beep()
             return
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak target] in
-            guard let self, let target else { return }
-            self.waitForTargetActivation(target, remainingAttempts: remainingAttempts - 1)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            [weak self, weak target] in
+
+            guard let self, let target else {
+                return
+            }
+
+            self.waitForTargetActivation(
+                target,
+                remainingAttempts: remainingAttempts - 1
+            )
         }
     }
 
+    // Send Command+V to the active application.
     private func postCommandV() {
         guard AXIsProcessTrusted() else {
-            NSLog("[ClipVault] Accessibility permission was lost before posting Command+V.")
+            NSLog("[ClipVault] Accessibility permission is unavailable.")
             NSSound.beep()
             return
         }
@@ -75,7 +137,7 @@
                 virtualKey: CGKeyCode(kVK_ANSI_V),
                 keyDown: false
               ) else {
-            NSLog("[ClipVault] Could not create Command+V keyboard events.")
+            NSLog("[ClipVault] Could not create Command+V events.")
             NSSound.beep()
             return
         }
@@ -86,7 +148,6 @@
         keyDown.post(tap: .cghidEventTap)
         keyUp.post(tap: .cghidEventTap)
 
-        // Posting an event does not prove that the target app inserted the text.
-        NSLog("[ClipVault] Command+V events posted to the currently active application.")
+        NSLog("[ClipVault] Command+V events posted.")
     }
 }
